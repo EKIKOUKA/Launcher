@@ -1,0 +1,11 @@
+{
+  "fill": {"solid": "extended-srgb:0.88,0.92,1.00,1"},
+  "groups": [{
+    "layers": [{
+      "image-name": "Artwork.png",
+      "name": "Artwork",
+      "position": {"scale": 1.14, "translation-in-points": [0, 0]}
+    }]
+  }],
+  "supported-platforms": {"squares": ["macOS"]}
+}
