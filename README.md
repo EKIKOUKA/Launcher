@@ -14,6 +14,10 @@ Launcher は、ポインタがあるディスプレイにアプリ一覧を表�
 
 表示中に macOS のデスクトップ切り替えジェスチャや画面上端のクリックを抑止するには、システム設定で Launcher にアクセシビリティの許可を与えてください。
 
+## 表示トラブルのログ
+
+Launcher の画面が表示されない場合、ウインドウの状態と再試行の結果を `~/Library/Logs/Launcher/Launcher.log` に記録します。正式版でも記録され、最初の異常時にファイルが作成されます。Finder で `⌘⇧G` を押し、`~/Library/Logs/Launcher` を入力するとログを確認できます。ファイルが 512 KiB を超える前に、直前のログを `Launcher.previous.log` として保存します。
+
 ## 動作環境とビルド
 
 - Apple Silicon 搭載の Mac と macOS 26.0 以降が必要です。

@@ -39,7 +39,7 @@ private struct PagerTuningView: View {
     @State private var response = PagerView.defaultResponse
     @State private var flickVelocity = 640.0
     @State private var velocityWindow = 0.10
-    @State private var rubberK = 0.10
+    @State private var rubberK = 0.30
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -51,7 +51,7 @@ private struct PagerTuningView: View {
                 response = PagerView.defaultResponse
                 flickVelocity = 640
                 velocityWindow = 0.10
-                rubberK = 0.10
+                rubberK = 0.30
             }
         }
         .padding(16)

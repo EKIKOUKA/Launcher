@@ -14,6 +14,10 @@ Launcher is a macOS app launcher that shows your applications on the display und
 
 Grant Launcher Accessibility permission in System Settings to suppress macOS desktop-switching gestures and clicks at the top edge of the display while Launcher is visible.
 
+## Display troubleshooting logs
+
+If the Launcher window fails to appear, Launcher records the window state and retry result in `~/Library/Logs/Launcher/Launcher.log`. The release build creates this file on the first failure. To find it, press `⌘⇧G` in Finder and enter `~/Library/Logs/Launcher`. Before the log exceeds 512 KiB, Launcher saves the previous log as `Launcher.previous.log`.
+
 ## Requirements and building
 
 - An Apple Silicon Mac running macOS 26.0 or later.

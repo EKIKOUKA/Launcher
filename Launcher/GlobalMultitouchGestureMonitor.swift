@@ -1,5 +1,6 @@
 import AppKit
 import Darwin
+import CoreFoundation
 
 private typealias RawMultitouchFrameCallback = @convention(c) (
     UnsafeMutableRawPointer?,
@@ -7,18 +8,36 @@ private typealias RawMultitouchFrameCallback = @convention(c) (
     Int32,
     Double,
     Int32
-) -> Void
+) -> Int32
 
 nonisolated(unsafe) private weak var rawMultitouchCallbackTarget: GlobalMultitouchGestureMonitor?
 
 nonisolated private final class RawFrameCoalescer: @unchecked Sendable {
     private let lock = NSLock()
-    private var latest: (ids: [Int32], points: [CGPoint])?
+    private struct Frame {
+        let device: UInt
+        let ids: [Int32]
+        let points: [CGPoint]
+        let timestamp: TimeInterval
+    }
+    private var pending: [Frame] = []
     private var deliveryScheduled = false
 
-    func submit(ids: [Int32], points: [CGPoint]) {
+    func clear() {
         lock.lock()
-        latest = (ids, points)
+        pending.removeAll(keepingCapacity: true)
+        lock.unlock()
+    }
+
+    func submit(device: UInt, ids: [Int32], points: [CGPoint], timestamp: TimeInterval) {
+        lock.lock()
+        // 同じ指の移動だけをまとめ、指離れと次の接触の境界を残す。
+        let frame = Frame(device: device, ids: ids, points: points, timestamp: timestamp)
+        if let last = pending.last, last.device == device, last.ids == ids {
+            pending[pending.count - 1] = frame
+        } else {
+            pending.append(frame)
+        }
         guard !deliveryScheduled else {
             lock.unlock()
             return
@@ -28,12 +47,12 @@ nonisolated private final class RawFrameCoalescer: @unchecked Sendable {
 
         DispatchQueue.main.async { [self] in
             lock.lock()
-            let frame = latest
-            latest = nil
+            let frames = pending
+            pending.removeAll(keepingCapacity: true)
             deliveryScheduled = false
             lock.unlock()
-            if let frame {
-                rawMultitouchCallbackTarget?.receiveRawFrame(ids: frame.ids, points: frame.points)
+            for frame in frames {
+                rawMultitouchCallbackTarget?.receiveRawFrame(device: frame.device, ids: frame.ids, points: frame.points, timestamp: frame.timestamp)
             }
         }
     }
@@ -41,20 +60,23 @@ nonisolated private final class RawFrameCoalescer: @unchecked Sendable {
 
 nonisolated private let rawFrameCoalescer = RawFrameCoalescer()
 
+// macOS 27 ではシステム側でもジェスチャを認識できるよう、常に 0 を返す。
 nonisolated private func rawMultitouchContactFrameCallback(
     _ device: UnsafeMutableRawPointer?,
     _ rawTouches: UnsafeRawPointer?,
     _ count: Int32,
-    _ timestamp: Double,
+    _: Double,
     _ frame: Int32
-) {
-    guard count >= 0 else { return }
+) -> Int32 {
+    guard let device, count >= 0 else { return 0 }
+    let deviceKey = UInt(bitPattern: device)
+    let sampleTime = ProcessInfo.processInfo.systemUptime
     guard count > 0 else {
-        updateDesktopSwipeRawTouchCount(0)
-        rawFrameCoalescer.submit(ids: [], points: [])
-        return
+        updateDesktopSwipeContacts(device: deviceKey, ids: [], points: [])
+        rawFrameCoalescer.submit(device: deviceKey, ids: [], points: [], timestamp: sampleTime)
+        return 0
     }
-    guard let rawTouches else { return }
+    guard let rawTouches else { return 0 }
 
     var ids: [Int32] = []
     var points: [CGPoint] = []
@@ -74,10 +96,9 @@ nonisolated private func rawMultitouchContactFrameCallback(
         points.append(CGPoint(x: CGFloat(x), y: CGFloat(y)))
     }
 
-    // The private callback can outrun the main thread. Keep only its newest
-    // sample so stale touch frames never build up behind rendering work.
-    updateDesktopSwipeRawTouchCount(ids.count)
-    rawFrameCoalescer.submit(ids: ids, points: points)
+    updateDesktopSwipeContacts(device: deviceKey, ids: ids, points: points)
+    rawFrameCoalescer.submit(device: deviceKey, ids: ids, points: points, timestamp: sampleTime)
+    return 0
 }
 
 /// Reads raw trackpad contacts from Apple's private MultitouchSupport.framework.
@@ -113,6 +134,7 @@ final class GlobalMultitouchGestureMonitor {
         case waitingForRelease
     }
 
+    private typealias DeviceListFunction = @convention(c) () -> Unmanaged<CFArray>?
     private typealias DeviceCreateFunction = @convention(c) () -> UnsafeMutableRawPointer?
     private typealias DeviceStartFunction = @convention(c) (UnsafeMutableRawPointer?, Int32) -> Int32
     private typealias DeviceStopFunction = @convention(c) (UnsafeMutableRawPointer?) -> Int32
@@ -122,16 +144,19 @@ final class GlobalMultitouchGestureMonitor {
         RawMultitouchFrameCallback
     ) -> Void
 
-    private var recognitionState: RecognitionState = .idle
+    private var recognitionStates: [UInt: RecognitionState] = [:]
+    private var interactiveDevice: UInt?
     private var frameworkHandle: UnsafeMutableRawPointer?
-    private var device: UnsafeMutableRawPointer?
+    private var devices: [UnsafeMutableRawPointer] = []
+    private var deviceList: CFArray?
+    private var fallbackDevice: UnsafeMutableRawPointer?
     private var stopDevice: DeviceStopFunction?
     private var releaseDevice: DeviceReleaseFunction?
     private var unregisterCallback: RegisterCallbackFunction?
 
     @discardableResult
     func start() -> Bool {
-        guard device == nil else { return true }
+        guard devices.isEmpty else { return true }
 
         let path = "/System/Library/PrivateFrameworks/MultitouchSupport.framework/MultitouchSupport"
         guard let handle = dlopen(path, RTLD_NOW | RTLD_LOCAL) else { return false }
@@ -147,42 +172,66 @@ final class GlobalMultitouchGestureMonitor {
             return false
         }
 
-        guard let device = createDevice() else {
-            dlclose(handle)
-            return false
-        }
-
         frameworkHandle = handle
-        self.device = device
         self.stopDevice = stopDevice
         self.unregisterCallback = unregisterCallback
         releaseDevice = symbol("MTDeviceRelease", in: handle)
         rawMultitouchCallbackTarget = self
 
-        registerCallback(device, rawMultitouchContactFrameCallback)
-        let status = startDevice(device, 0)
-        if status != 0 {
+        // 配列を保持し、配列内のデバイスを監視中に解放しない。
+        let listFunction: DeviceListFunction? = symbol("MTDeviceCreateList", in: handle)
+        deviceList = listFunction?()?.takeRetainedValue()
+        if let deviceList {
+            for index in 0..<CFArrayGetCount(deviceList) {
+                guard let pointer = CFArrayGetValueAtIndex(deviceList, index) else { continue }
+                let device = UnsafeMutableRawPointer(mutating: pointer)
+                registerCallback(device, rawMultitouchContactFrameCallback)
+                if startDevice(device, 0) == 0 { devices.append(device) }
+                else { unregisterCallback(device, rawMultitouchContactFrameCallback) }
+            }
+        }
+
+        if devices.isEmpty, let device = createDevice() {
+            fallbackDevice = device
+            registerCallback(device, rawMultitouchContactFrameCallback)
+            devices.append(device)
+            if startDevice(device, 0) != 0 {
+                stop()
+                return false
+            }
+        }
+
+        if devices.isEmpty {
             stop()
             return false
         }
         return true
     }
 
+    func resetRecognition() {
+        recognitionStates.removeAll()
+        interactiveDevice = nil
+        rawFrameCoalescer.clear()
+        resetDesktopSwipeContacts()
+    }
+
     func stop() {
-        if let device {
+        for device in devices {
             unregisterCallback?(device, rawMultitouchContactFrameCallback)
             _ = stopDevice?(device)
-            releaseDevice?(device)
         }
+        devices.removeAll()
+        if let fallbackDevice { releaseDevice?(fallbackDevice) }
+        fallbackDevice = nil
+        deviceList = nil
 
         if rawMultitouchCallbackTarget === self {
             rawMultitouchCallbackTarget = nil
         }
-        device = nil
         stopDevice = nil
         releaseDevice = nil
         unregisterCallback = nil
-        recognitionState = .idle
+        resetRecognition()
 
         if let frameworkHandle {
             dlclose(frameworkHandle)
@@ -190,15 +239,19 @@ final class GlobalMultitouchGestureMonitor {
         frameworkHandle = nil
     }
 
-    fileprivate func receiveRawFrame(ids: [Int32], points: [CGPoint]) {
-        let timestamp = ProcessInfo.processInfo.systemUptime
-        consume(ids: ids, points: points, at: timestamp)
+    fileprivate func receiveRawFrame(device: UInt, ids: [Int32], points: [CGPoint], timestamp: TimeInterval) {
+        consume(device: device, ids: ids, points: points, at: timestamp)
     }
 
-    private func consume(ids: [Int32], points: [CGPoint], at timestamp: TimeInterval) {
+    private func consume(device: UInt, ids: [Int32], points: [CGPoint], at timestamp: TimeInterval) {
         let unsortedSamples = zip(ids, points).map { TouchSample(id: $0.0, point: $0.1) }
         let samples = unsortedSamples.sorted { $0.id < $1.id }
 
+        var recognitionState = recognitionStates[device] ?? .idle
+        defer {
+            if case .idle = recognitionState { recognitionStates.removeValue(forKey: device) }
+            else { recognitionStates[device] = recognitionState }
+        }
         switch recognitionState {
             case .idle:
                 guard samples.count == 4 || samples.count == 5 else { return }
@@ -238,7 +291,7 @@ final class GlobalMultitouchGestureMonitor {
                 // the same direction. Reject it before tiny spacing noise can be
                 // mistaken for a pinch. A real pinch changes spacing much more
                 // than it moves the gesture's center of mass.
-                if centroidTravel > 0.02, centroidTravel > scaleTravel * 1.2 {
+                if centroidTravel >= 0.012, centroidTravel > scaleTravel * 0.9 {
                     recognitionState = .waitingForRelease
                     return
                 }
@@ -253,7 +306,9 @@ final class GlobalMultitouchGestureMonitor {
                     return
                 }
 
-                if onBegin?(direction, timestamp) == true {
+                if interactiveDevice == nil, onBegin?(direction, timestamp) == true {
+                    claimDesktopSwipePinch(device: device)
+                    interactiveDevice = device
                     recognitionState = .interactive(
                         ids: ids, baselineScale: baselineScale, direction: direction
                     )
@@ -281,6 +336,7 @@ final class GlobalMultitouchGestureMonitor {
             case let .interactive(ids, baselineScale, direction):
                 guard samples.count == ids.count, Set(samples.map(\.id)) == ids
                 else {
+                    interactiveDevice = nil
                     onEnd?(false)
                     recognitionState = samples.isEmpty ? .idle : .waitingForRelease
                     return

@@ -7,7 +7,7 @@ final class PagerView: NSView {
     var response = defaultResponse
     var flickVelocity = 640.0
     var velocityWindow = 0.10
-    var rubberK = 0.10
+    var rubberK = 0.30
     var onDismiss: (() -> Void)?
     var onToggleTuning: (() -> Void)?
     var onOpen: ((URL) -> Void)?
@@ -53,7 +53,8 @@ final class PagerView: NSView {
     private var requestedIcons: Set<URL> = []
     private var presentationInMotion = false
     private var settling = false
-    private var queuedTurns: [Int] = []
+    private var queuedWheelTurns: [Int] = []
+    private var springStart: (time: CFTimeInterval, distance: CGFloat, velocity: CGFloat, omega: CGFloat)?
     private var trackpadIntent: TrackpadIntent?
     private var generation = 0
     private var input: Input?
@@ -437,17 +438,20 @@ final class PagerView: NSView {
             velocity = (last.x - first.x) / CGFloat(last.time - first.time)
         }
 
+        let offset = displayed(raw)
+        place(at: offset)
+        let position = offset / width
         let next: Int
-        if cancelled || abs(displayed(raw) - start) < 2 { next = target }
-        else if velocity > flickVelocity { next = target + 1 }
-        else if velocity < -flickVelocity { next = target - 1 }
-        else { next = Int((displayed(raw) / width).rounded()) }
+        if cancelled || abs(offset - start) < 2 { next = target }
+        else if velocity > flickVelocity { next = max(target + 1, Int(floor(position)) + 1) }
+        else if velocity < -flickVelocity { next = min(target - 1, Int(ceil(position)) - 1) }
+        else { next = Int(position.rounded()) }
         let excess = max(-raw, raw - maxOffset, 0)
         if excess > 0 { velocity *= rubberK / pow(1 + excess * rubberK / width, 2) }
         settle(to: next, velocity: velocity)
     }
 
-    private func settle(to page: Int, velocity: CGFloat = 0) {
+    private func settle(to page: Int, velocity: CGFloat = 0, responseScale: CGFloat = 1) {
         guard !settling, input == nil else { return }
         target = min(max(page, 0), pageCount - 1)
         updateDots()
@@ -462,12 +466,14 @@ final class PagerView: NSView {
         settling = true
         generation += 1
         let currentGeneration = generation
-        let omega = 2 * CGFloat.pi / response
+        let omega = 2 * CGFloat.pi / (response * responseScale)
         let spring = CASpringAnimation(keyPath: "position.x")
         spring.mass = 1
         spring.stiffness = omega * omega
         spring.damping = 2 * omega
         spring.initialVelocity = min(max(velocity / distance, -20), omega)
+        spring.beginTime = strip.convertTime(CACurrentMediaTime(), from: nil)
+        springStart = (spring.beginTime, distance, spring.initialVelocity * distance, omega)
         spring.fromValue = -from
         spring.toValue = -to
         spring.duration = spring.settlingDuration
@@ -479,8 +485,9 @@ final class PagerView: NSView {
                 guard let self, self.generation == currentGeneration else { return }
                 self.stopLink()
                 self.visible = to
+                self.springStart = nil
                 self.settling = false
-                self.playNextTurn()
+                self.playNextWheelTurn()
                 self.applyPendingApps()
             }
         }
@@ -494,16 +501,32 @@ final class PagerView: NSView {
     }
 
     private func requestTurn(_ direction: Int) {
-        guard input == nil else { return }
-        queuedTurns.append(direction)
-        playNextTurn()
+        let next = target + direction
+        guard input == nil, (0..<pageCount).contains(next) else { return }
+
+        // 臨界減衰ばねの速度を引き継ぎ、表示中の位置から新しいページへ向かう。
+        var velocity: CGFloat = 0
+        if let spring = springStart {
+            let t = CGFloat(max(0, strip.convertTime(CACurrentMediaTime(), from: nil) - spring.time))
+            let decay = spring.omega * t
+            velocity = (spring.velocity + (spring.omega * spring.distance - spring.velocity) * decay) * exp(-decay)
+        }
+        takeOverPageAnimation()
+        settle(to: next, velocity: velocity, responseScale: 1.25)
+        applyPendingApps()
     }
 
-    private func playNextTurn() {
+    private func requestWheelTurn(_ direction: Int) {
+        guard input == nil else { return }
+        queuedWheelTurns.append(direction)
+        playNextWheelTurn()
+    }
+
+    private func playNextWheelTurn() {
         guard !settling, input == nil else { return }
 
-        while let direction = queuedTurns.first {
-            queuedTurns.removeFirst()
+        while let direction = queuedWheelTurns.first {
+            queuedWheelTurns.removeFirst()
             let next = target + direction
             guard (0..<pageCount).contains(next) else { continue }
             settle(to: next)
@@ -517,13 +540,14 @@ final class PagerView: NSView {
 
     private func takeOverPageAnimation() {
         guard settling else { return }
-        let offset = presentationOffset() ?? CGFloat(target) * width
+        let offset = presentationOffset() ?? visible
         stopLink()
 
         // Ignore completion callbacks from the animation being removed.
         generation += 1
+        springStart = nil
         settling = false
-        queuedTurns.removeAll()
+        queuedWheelTurns.removeAll()
         withoutActions {
             place(at: offset)
             strip.removeAnimation(forKey: "page")
@@ -537,8 +561,9 @@ final class PagerView: NSView {
         mouseStart = nil
         mouseDownItem = nil
         setPressedIcon(nil)
-        queuedTurns.removeAll()
+        queuedWheelTurns.removeAll()
         trackpadIntent = nil
+        springStart = nil
         settling = false
         strip.removeAnimation(forKey: "page")
 
@@ -558,7 +583,7 @@ final class PagerView: NSView {
             guard input == nil, delta != 0, abs(delta) >= abs(event.scrollingDeltaY),
                   event.timestamp - lastWheel > 0.25 else { return }
             lastWheel = event.timestamp
-            requestTurn(delta < 0 ? 1 : -1)
+            requestWheelTurn(delta < 0 ? 1 : -1)
             return
         }
 

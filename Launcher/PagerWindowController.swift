@@ -11,6 +11,16 @@ final class PagerWindowController: NSViewController {
     var onPresented: (() -> Void)?
     var isPresentedOrPresenting: Bool { presentation.isPresentedOrPresenting }
 
+    var isOpening: Bool { presentation.isOpening }
+    var isClosing: Bool { presentation.isClosing }
+    var hasVisibleContent: Bool {
+        !view.isHidden && !view.bounds.isEmpty && (view.layer?.opacity ?? 0) > 0
+    }
+
+    func restorePresentation() {
+        presentation.restoreVisible()
+    }
+
     override func loadView() {
         let blur = NSVisualEffectView()
         blur.material = .fullScreenUI
@@ -120,6 +130,10 @@ private final class LauncherPresentation: NSObject {
     private var magnifyOrigin: StableState?
     private var lastMagnifyTimestamp: TimeInterval?
     private var externalGestureOpening: Bool?
+    private var lowestClosingProgress: CGFloat = 1
+    private var pinchSamples: [(time: TimeInterval, progress: CGFloat)] = []
+    var isOpening: Bool { presentationTarget == 1 }
+    var isClosing: Bool { presentationTarget == 0 }
 
     var isPresentedOrPresenting: Bool {
         stableState == .visible || presentationProgress > 0 || presentationTarget == 1
@@ -154,6 +168,12 @@ private final class LauncherPresentation: NSObject {
         }
     }
 
+    func restoreVisible() {
+        magnifyOrigin = nil
+        externalGestureOpening = nil
+        completeTransition(to: 1)
+    }
+
     func dismiss(animated: Bool) {
         magnifyOrigin = nil
         externalGestureOpening = nil
@@ -179,13 +199,14 @@ private final class LauncherPresentation: NSObject {
 
     func beginExternalGesture(opening: Bool, at timestamp: TimeInterval) {
         cancelSettleWatchdog()
+        lowestClosingProgress = 1
         externalGestureOpening = opening
         magnifyOrigin = opening ? .hidden : .visible
         stableState = opening ? .hidden : .visible
         presentationProgress = opening ? 0 : 1
         presentationVelocity = 0
         presentationTarget = nil
-        lastMagnifyTimestamp = timestamp
+        pinchSamples = [(timestamp, presentationProgress)]
         startDisplayLink()
         render()
     }
@@ -193,19 +214,21 @@ private final class LauncherPresentation: NSObject {
     func updateExternalGesture(progress: CGFloat, at timestamp: TimeInterval) {
         guard externalGestureOpening != nil else { return }
         let newProgress = min(1, max(0, progress))
-        if let last = lastMagnifyTimestamp {
-            let dt = max(1.0 / 240.0, timestamp - last)
-            presentationVelocity = (newProgress - presentationProgress) / CGFloat(dt)
+        if externalGestureOpening == false { lowestClosingProgress = min(lowestClosingProgress, newProgress) }
+        pinchSamples.removeAll { timestamp - $0.time > 0.08 }
+        pinchSamples.append((timestamp, newProgress))
+        presentationVelocity = 0
+        if let first = pinchSamples.first, timestamp - first.time >= 0.01 {
+            presentationVelocity = (newProgress - first.progress) / CGFloat(timestamp - first.time)
         }
         presentationProgress = newProgress
-        lastMagnifyTimestamp = timestamp
         render()
     }
 
     func endExternalGesture(cancelled: Bool) {
         guard externalGestureOpening != nil else { return }
-        externalGestureOpening = nil
         finishMagnification(cancelled: cancelled)
+        externalGestureOpening = nil
     }
 
     func handleMagnify(_ event: NSEvent) {
@@ -245,16 +268,22 @@ private final class LauncherPresentation: NSObject {
         let target: CGFloat
         if cancelled {
             target = (magnifyOrigin == .visible) ? 1 : 0
+        } else if externalGestureOpening == false {
+            // 十分に広げた後の指離れによる小さな揺れは、反転とみなさない。
+            let reversed = presentationProgress - lowestClosingProgress > 0.15
+            let close = presentationProgress <= 0.5
+                || (!reversed && (lowestClosingProgress <= 0.60 || presentationVelocity < -1))
+            target = close ? 0 : 1
+            if close { presentationVelocity = min(0, presentationVelocity) }
+        } else if abs(presentationVelocity) > (externalGestureOpening == nil ? 0.45 : 1.0) {
+            target = presentationVelocity > 0 ? 1 : 0
         } else {
-            if abs(presentationVelocity) > 0.45 {
-                target = presentationVelocity > 0 ? 1 : 0
-            } else {
-                target = presentationProgress > 0.5 ? 1 : 0
-            }
+            target = presentationProgress > 0.5 ? 1 : 0
         }
 
         presentationVelocity = min(max(presentationVelocity, -8.0), 8.0)
 
+        magnifyOrigin = nil
         settle(to: target)
     }
 
@@ -350,7 +379,7 @@ private final class LauncherPresentation: NSObject {
         }
 
         render()
-        if !needContinue && presentationTarget == nil && externalGestureOpening == nil {
+        if !needContinue && presentationTarget == nil && magnifyOrigin == nil {
             stopDisplayLink()
         }
     }
