@@ -6,7 +6,7 @@ final class PagerWindowController: NSViewController {
     let pager = PagerView(frame: .zero)
     private let presentation = LauncherPresentation()
     var onRequestDismiss: (() -> Void)?
-    var onApplicationLaunched: ((NSRunningApplication) -> Void)?
+    var onApplicationLaunched: (() -> Void)?
     var onDismissed: (() -> Void)?
     var onPresented: (() -> Void)?
     var isPresentedOrPresenting: Bool { presentation.isPresentedOrPresenting }
@@ -53,10 +53,10 @@ final class PagerWindowController: NSViewController {
         configuration.activates = true
         NSWorkspace.shared.openApplication(at: url, configuration: configuration) { [weak self] app, error in
             if let error { NSLog("Launcher: %@", error.localizedDescription) }
-            guard let app else { return }
+            guard app != nil else { return }
 
             Task {
-                @MainActor [weak self] in self?.onApplicationLaunched?(app)
+                @MainActor [weak self] in self?.onApplicationLaunched?()
             }
         }
     }
@@ -114,6 +114,7 @@ private final class LauncherPresentation: NSObject {
     private(set) var presentationProgress: CGFloat = 0
     private var presentationVelocity: CGFloat = 0
     private var presentationTarget: CGFloat?
+    private var settleWatchdog: Task<Void, Never>?
     private var stableState: StableState = .hidden
 
     private var magnifyOrigin: StableState?
@@ -134,16 +135,18 @@ private final class LauncherPresentation: NSObject {
     }
 
     func invalidate() {
+        cancelSettleWatchdog()
         stopDisplayLink()
     }
 
     // MARK: - Presentation Controls
     func present(animated: Bool) {
         magnifyOrigin = nil
+        externalGestureOpening = nil
         if animated {
-            presentationTarget = 1
-            startDisplayLink()
+            settle(to: 1)
         } else {
+            cancelSettleWatchdog()
             presentationTarget = nil
             presentationProgress = 1
             stableState = .visible
@@ -155,21 +158,15 @@ private final class LauncherPresentation: NSObject {
         magnifyOrigin = nil
         externalGestureOpening = nil
         if animated {
-            presentationTarget = 0
-            startDisplayLink()
+            settle(to: 0)
         } else {
-            presentationTarget = nil
-            presentationProgress = 0
-            presentationVelocity = 0
-            stableState = .hidden
-            stopDisplayLink()
-            render()
-            onSettled?(.hidden)
+            completeTransition(to: 0)
         }
     }
 
     // MARK: - Magnify Gestures
     func beginInteractiveOpening(with event: NSEvent) {
+        cancelSettleWatchdog()
         stableState = .hidden
         presentationProgress = 0
         presentationVelocity = 0
@@ -181,6 +178,7 @@ private final class LauncherPresentation: NSObject {
     }
 
     func beginExternalGesture(opening: Bool, at timestamp: TimeInterval) {
+        cancelSettleWatchdog()
         externalGestureOpening = opening
         magnifyOrigin = opening ? .hidden : .visible
         stableState = opening ? .hidden : .visible
@@ -255,10 +253,43 @@ private final class LauncherPresentation: NSObject {
             }
         }
 
-        presentationTarget = target
         presentationVelocity = min(max(presentationVelocity, -8.0), 8.0)
 
+        settle(to: target)
+    }
+
+    private func settle(to target: CGFloat) {
+        if presentationTarget == target, settleWatchdog != nil { return }
+        cancelSettleWatchdog()
+        presentationTarget = target
         startDisplayLink()
+        // An occluded or detached window can stop delivering display frames.
+        settleWatchdog = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(for: .milliseconds(1250))
+            } catch {
+                return
+            }
+
+            guard let self, self.presentationTarget == target else { return }
+            self.completeTransition(to: target)
+        }
+    }
+
+    private func cancelSettleWatchdog() {
+        settleWatchdog?.cancel()
+        settleWatchdog = nil
+    }
+
+    private func completeTransition(to target: CGFloat) {
+        cancelSettleWatchdog()
+        presentationTarget = nil
+        presentationProgress = target
+        presentationVelocity = 0
+        stableState = target == 1 ? .visible : .hidden
+        stopDisplayLink()
+        render()
+        onSettled?(stableState)
     }
 
     // MARK: - DisplayLink Engine
@@ -311,11 +342,8 @@ private final class LauncherPresentation: NSObject {
             presentationProgress += presentationVelocity * CGFloat(deltaTime)
 
             if abs(presentationProgress - target) < 0.001 && abs(presentationVelocity) < 0.01 {
-                presentationProgress = target
-                presentationVelocity = 0
-                presentationTarget = nil
-                stableState = target == 1 ? .visible : .hidden
-                onSettled?(stableState)
+                completeTransition(to: target)
+                return
             } else {
                 needContinue = true
             }

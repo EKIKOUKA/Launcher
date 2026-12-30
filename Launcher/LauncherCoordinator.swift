@@ -26,8 +26,6 @@ final class LauncherCoordinator: NSObject {
     private var isHandlingRawMultitouch = false
     private var rawMultitouchGeneration = 0
     private var rawMultitouchDirection: GlobalMultitouchGestureMonitor.Direction?
-    private var previouslyActiveApplication: NSRunningApplication?
-    private var launchedApplication: NSRunningApplication?
 
     func start() {
         installF4HotKey()
@@ -41,8 +39,8 @@ final class LauncherCoordinator: NSObject {
         viewController.onRequestDismiss = { [weak self] in
             self?.dismiss(animated: true)
         }
-        viewController.onApplicationLaunched = { [weak self] application in
-            self?.dismissForApplicationLaunch(application)
+        viewController.onApplicationLaunched = { [weak self] in
+            self?.dismiss(animated: true)
         }
         viewController.onDismissed = { [weak self] in
             self?.finishDismissal()
@@ -51,7 +49,7 @@ final class LauncherCoordinator: NSObject {
             self?.focusPresentedWindow()
         }
         observeFocusChanges()
-            installRawMultitouchMonitor()
+        installRawMultitouchMonitor()
         _ = desktopSwipeBlocker.start(promptForPermission: false)
         applicationDidBecomeActiveObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: NSApp, queue: .main
@@ -156,7 +154,6 @@ final class LauncherCoordinator: NSObject {
             return
         }
 
-        rememberFrontmostApplication()
 
         let screen = targetScreen ?? screenUnderPointer() ?? NSScreen.main ?? NSScreen.screens.first
         guard let screen else { return }
@@ -200,9 +197,6 @@ final class LauncherCoordinator: NSObject {
 
     private func dismissForFocusChange() {
         guard window.isVisible else { return }
-        // Keep focus on the destination chosen by the user.
-        previouslyActiveApplication = nil
-        launchedApplication = nil
         rawMultitouchGeneration += 1
         rawMultitouchDirection = nil
         isHandlingRawMultitouch = false
@@ -245,13 +239,14 @@ final class LauncherCoordinator: NSObject {
         viewController.dismiss(animated: animated)
     }
 
-    private func dismissForApplicationLaunch(_ application: NSRunningApplication) {
-        guard window.isVisible else { return }
-        // Do not reactivate the app that was frontmost before Launcher;
-        // the tapped application must be the window that receives focus.
-        launchedApplication = application
-        previouslyActiveApplication = nil
-        viewController.dismiss(animated: true)
+    func reopen() {
+        guard let screen = screenUnderPointer() ?? window.screen ?? NSScreen.main else { return }
+
+        rawMultitouchGeneration += 1
+        rawMultitouchDirection = nil
+        isHandlingRawMultitouch = false
+        isHandlingGlobalMagnification = false
+        present(animated: true, on: screen)
     }
 
     func togglePresentation() {
@@ -274,26 +269,15 @@ final class LauncherCoordinator: NSObject {
     }
 
     private func finishDismissal() {
+        if let sheet = window.attachedSheet {
+            window.endSheet(sheet)
+            hasShownAccessibilityPermissionAlert = false
+        }
         desktopSwipeBlocker.setWindowVisible(false)
         tuningPanel.hide()
         window.orderOut(nil)
         if NSApp.isActive { NSApp.deactivate() }
 
-        let applicationToRestore = launchedApplication ?? previouslyActiveApplication
-        launchedApplication = nil
-        previouslyActiveApplication = nil
-
-        if let applicationToRestore {
-            applicationToRestore.activate(options: [.activateAllWindows])
-        }
-    }
-
-    private func rememberFrontmostApplication() {
-        guard let application = NSWorkspace.shared.frontmostApplication,
-              application.processIdentifier != ProcessInfo.processInfo.processIdentifier else {
-            return
-        }
-        previouslyActiveApplication = application
     }
 
     private func installGlobalMagnifyMonitor() {

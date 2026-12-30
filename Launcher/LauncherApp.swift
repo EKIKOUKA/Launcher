@@ -14,7 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         _ sender: NSApplication,
         hasVisibleWindows flag: Bool
     ) -> Bool {
-        coordinator?.togglePresentation()
+        coordinator?.reopen()
         return false
     }
 
@@ -30,6 +30,8 @@ enum LauncherApplication {
         let application = NSApplication.shared
         let delegate = AppDelegate()
         application.delegate = delegate
-        application.run()
+        withExtendedLifetime(delegate) {
+            application.run()
+        }
     }
 }
