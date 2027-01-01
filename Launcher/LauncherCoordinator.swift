@@ -15,6 +15,11 @@ final class LauncherCoordinator: NSObject {
     private var globalMagnifyMonitor: Any?
     private var focusObservers: [NSObjectProtocol] = []
     private var workspaceObservers: [NSObjectProtocol] = []
+    private var presentationOrigin = "startup"
+    private var presentationStarted: TimeInterval = 0
+    private var lastWake: TimeInterval?
+    private var lastSpaceChange: TimeInterval?
+    private var frontmostAtPresentation = "unknown"
     private var presentationScreen: NSScreen?
     private var visibilityCheck: Task<Void, Never>?
     private var retriedPresentation = false
@@ -37,9 +42,6 @@ final class LauncherCoordinator: NSObject {
         viewController.loadViewIfNeeded()
 
         viewController.onRequestDismiss = { [weak self] in
-            self?.dismiss(animated: true)
-        }
-        viewController.onApplicationLaunched = { [weak self] in
             self?.dismiss(animated: true)
         }
         viewController.onDismissed = { [weak self] in
@@ -85,6 +87,7 @@ final class LauncherCoordinator: NSObject {
         }
         applicationDidBecomeActiveObserver = nil
         desktopSwipeBlocker.stop()
+        finishDismissal()
         viewController.invalidate()
     }
 
@@ -114,7 +117,7 @@ final class LauncherCoordinator: NSObject {
                 let key = identifier.id
                 if pressed {
                     guard coordinator.heldKeys.insert(key).inserted else { return }
-                    coordinator.togglePresentation()
+                    coordinator.togglePresentation(origin: key == 20 ? "F20-relay" : "F4")
                 } else {
                     coordinator.heldKeys.remove(key)
                 }
@@ -152,8 +155,11 @@ final class LauncherCoordinator: NSObject {
             && window.occlusionState.contains(.visible) && window.screen?.frame == screen.frame
     }
 
-    private func present(animated: Bool, on targetScreen: NSScreen? = nil) {
+    private func present(animated: Bool, on targetScreen: NSScreen? = nil, origin: String = "startup") {
         guard let screen = targetScreen ?? screenUnderPointer() ?? NSScreen.main ?? NSScreen.screens.first else { return }
+        presentationOrigin = origin
+        presentationStarted = ProcessInfo.processInfo.systemUptime
+        frontmostAtPresentation = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "unknown"
         presentationPending = false
         retriedPresentation = false
         systemDesktopShownByGesture = false
@@ -214,7 +220,7 @@ final class LauncherCoordinator: NSObject {
             LauncherDiagnostics.record(
                 "presentation missing: ordered=\(self.window.isVisible) activeSpace=\(self.window.isOnActiveSpace) "
                     + "unoccluded=\(self.window.occlusionState.contains(.visible)) hidden=\(NSApp.isHidden) "
-                    + "content=\(self.viewController.hasVisibleContent) retry=\(self.retriedPresentation)"
+                    + "content=\(self.viewController.hasVisibleContent) retry=\(self.retriedPresentation) \(self.presentationLogContext(target: screen))"
             )
             
             guard !self.retriedPresentation, !NSApp.isHidden, self.window.attachedSheet == nil,
@@ -238,6 +244,23 @@ final class LauncherCoordinator: NSObject {
             self.focusLauncherWindow()
             self.scheduleVisibilityCheck()
         }
+    }
+
+    private func presentationLogContext(target: NSScreen) -> String {
+        let now = ProcessInfo.processInfo.systemUptime
+        func elapsed(_ start: TimeInterval?) -> String {
+            guard let start else { return "unknown" }
+            return String(format: "%.0f", (now - start) * 1000)
+        }
+        func displayID(_ screen: NSScreen?) -> String {
+            (screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.stringValue ?? "unknown"
+        }
+        let frontmost = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "unknown"
+
+        return "origin=\(presentationOrigin) ageMs=\(elapsed(presentationStarted)) "
+            + "targetDisplay=\(displayID(target)) windowDisplay=\(displayID(window.screen)) "
+            + "frontmostAtStart=\(frontmostAtPresentation) frontmost=\(frontmost) active=\(NSApp.isActive) key=\(window.isKeyWindow) "
+            + "sinceWakeMs=\(elapsed(lastWake)) sinceSpaceChangeMs=\(elapsed(lastSpaceChange))"
     }
 
     private func observeFocusChanges() {
@@ -277,13 +300,19 @@ final class LauncherCoordinator: NSObject {
         workspaceObservers.append(workspace.addObserver(
             forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.dismissForFocusChange() }
+            MainActor.assumeIsolated {
+                self?.lastSpaceChange = ProcessInfo.processInfo.systemUptime
+                self?.dismissForFocusChange()
+            }
         })
 
         workspaceObservers.append(workspace.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.startTrackpadMonitoring() }
+            MainActor.assumeIsolated {
+                self?.lastWake = ProcessInfo.processInfo.systemUptime
+                self?.startTrackpadMonitoring()
+            }
         })
 
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
@@ -326,6 +355,7 @@ final class LauncherCoordinator: NSObject {
         }
         
         updateInterception(enabled: true)
+        if !NSApp.isActive { focusLauncherWindow() }
         if !desktopSwipeBlocker.hasAccessibilityPermission {
             showAccessibilityPermissionAlert()
         }
@@ -366,16 +396,16 @@ final class LauncherCoordinator: NSObject {
         }
     }
 
-    func reopen() {
+    func reopen(origin: String = "reopen") {
         resetInteraction()
-        present(animated: true)
+        present(animated: true, origin: origin)
     }
 
-    func togglePresentation() {
+    func togglePresentation(origin: String) {
         if isOnScreen, viewController.hasVisibleContent, viewController.isPresentedOrPresenting {
             dismiss(animated: true)
         } else {
-            reopen()
+            reopen(origin: origin)
         }
     }
 
@@ -417,7 +447,7 @@ final class LauncherCoordinator: NSObject {
         // pinch-to-open gesture.
         guard event.magnification < 0 else { return }
         isHandlingGlobalMagnification = true
-        present(animated: false)
+        present(animated: false, origin: "magnify")
         viewController.beginInteractiveOpening(with: event)
         endGlobalMagnificationIfNeeded(event)
     }
@@ -450,7 +480,7 @@ final class LauncherCoordinator: NSObject {
                         }
                     }
                     self.isHandlingRawMultitouch = true
-                    self.present(animated: false, on: target)
+                    self.present(animated: false, on: target, origin: "trackpad-pinch")
                     self.viewController.beginExternalGesture(opening: true, at: timestamp)
                     return true
 

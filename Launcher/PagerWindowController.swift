@@ -10,7 +10,6 @@ final class PagerWindowController: NSViewController {
     private lazy var emptySearchLabel = SearchStatusLabel(labelWithString: String(localized: "結果なし"))
     private let presentation = LauncherPresentation()
     var onRequestDismiss: (() -> Void)?
-    var onApplicationLaunched: (() -> Void)?
     var onDismissed: (() -> Void)?
     private var settingsWindow: NSWindow?
     var onPresented: (() -> Void)?
@@ -121,16 +120,11 @@ final class PagerWindowController: NSViewController {
     }
 
     private func openApplication(at url: URL) {
-        let configuration = NSWorkspace.OpenConfiguration()
-        configuration.activates = true
-        NSWorkspace.shared.openApplication(at: url, configuration: configuration) { [weak self] app, error in
-            if let error { NSLog("Launcher: %@", error.localizedDescription) }
-            guard app != nil else { return }
-
-            Task {
-                @MainActor [weak self] in self?.onApplicationLaunched?()
-            }
-        }
+        onRequestDismiss?()
+        let target = (try? URL(resolvingAliasFileAt: url, options: [.withoutUI, .withoutMounting])) ?? url
+        let bundleID = Bundle(url: target)?.bundleIdentifier
+        if bundleID == "com.makoto.launcher" || bundleID == "com.makoto.launcher.dev" { return }
+        NSWorkspace.shared.open(url)
     }
 
     func present(animated: Bool) {

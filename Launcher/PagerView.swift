@@ -68,6 +68,7 @@ final class PagerView: NSView {
     private var start: CGFloat = 0
     private var samples: [(time: TimeInterval, x: CGFloat)] = []
     private var mouseStart: CGPoint?
+    private var mouseClickAllowed = false
     private var mouseLast: CGPoint = .zero
     private var lastWheel: TimeInterval = -.infinity
     private let columns = 7
@@ -713,8 +714,9 @@ final class PagerView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         mouseStart = nil
-        guard !settling, input == nil else { return }
-        mouseDownItem = itemIndex(at: event.locationInWindow)
+        guard input == nil else { return }
+        mouseClickAllowed = !settling
+        mouseDownItem = mouseClickAllowed ? itemIndex(at: event.locationInWindow) : nil
         setPressedIcon(mouseDownItem)
         mouseStart = event.locationInWindow
         mouseLast = event.locationInWindow
@@ -726,6 +728,7 @@ final class PagerView: NSView {
 
         if input == nil, abs(point.x - mouseStart.x) > 5 {
             setPressedIcon(nil)
+            takeOverPageAnimation()
             begin(.mouse, at: event.timestamp)
             if input == .mouse { move(by: point.x - mouseStart.x, at: event.timestamp) }
         } else if input == .mouse {
@@ -749,7 +752,7 @@ final class PagerView: NSView {
             return
         }
 
-        guard !settling, input == nil else { return }
+        guard mouseClickAllowed, !settling, input == nil else { return }
 
         let point = convert(event.locationInWindow, from: nil)
         let dotPoint = pageDotsLayer.convert(point, from: layer)
