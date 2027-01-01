@@ -167,6 +167,26 @@
         }
       }
     },
+    "ログイン項目に追加" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add to Login Items"
+          }
+        }
+      }
+    },
+    "ログイン項目の設定を開く" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open Login Items settings"
+          }
+        }
+      }
+    },
     "一般" : {
       "localizations" : {
         "en" : {

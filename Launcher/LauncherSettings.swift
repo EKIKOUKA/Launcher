@@ -1,10 +1,26 @@
 import AppKit
+import ServiceManagement
 import SwiftUI
 
 @MainActor
 enum LauncherPreferences {
     static let iconKey = "launcherIcon"
     static let isDevelopment = Bundle.main.bundleIdentifier == "com.makoto.launcher.dev"
+
+    static func configureLoginItem() {
+        guard !isDevelopment else { return }
+        let service = SMAppService.mainApp
+        let status = service.status
+        guard status == .notRegistered || status == .notFound else { return }
+
+        do {
+            try service.register()
+            LauncherDiagnostics.record("login item registration: \(status.rawValue) → \(service.status.rawValue)")
+        } catch {
+            let failure = error as NSError
+            LauncherDiagnostics.record("login item registration failed (status \(status.rawValue), \(failure.domain) \(failure.code)): \(error.localizedDescription)")
+        }
+    }
 
     static func icon(_ choice: String) -> NSImage? {
         let name = choice == "launchpad" ? "LegacyLaunchPad" : "AppIcon"
@@ -140,6 +156,7 @@ struct LauncherSettingsView: View {
     let onContentHeightChanged: (CGFloat) -> Void
     @AppStorage(LauncherPreferences.iconKey) private var selectedIcon = "launcher"
     @State private var errorMessage: String?
+    @State private var loginStatus = SMAppService.mainApp.status
 
     var body: some View {
         ScrollView {
@@ -168,6 +185,18 @@ struct LauncherSettingsView: View {
             HStack(spacing: 16) {
                 iconButton("Launcher", choice: "launcher")
                 iconButton("LaunchPad", choice: "launchpad")
+            }
+
+            if !LauncherPreferences.isDevelopment, loginStatus != .enabled {
+                if loginStatus == .notFound || loginStatus == .notRegistered {
+                    Button("ログイン項目に追加") {
+                        LauncherPreferences.configureLoginItem()
+                        loginStatus = SMAppService.mainApp.status
+                    }
+                }
+                Button("ログイン項目の設定を開く") {
+                    SMAppService.openSystemSettingsLoginItems()
+                }
             }
 
             if let errorMessage {

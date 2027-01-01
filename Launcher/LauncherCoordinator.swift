@@ -28,7 +28,7 @@ final class LauncherCoordinator: NSObject {
     private var isHandlingGlobalMagnification = false
     private var isHandlingRawMultitouch = false
 
-    func start() {
+    func start(showWindow: Bool = true) {
         installF4HotKey()
 
         // Build the AppKit view hierarchy before the first presentation. A
@@ -58,7 +58,7 @@ final class LauncherCoordinator: NSObject {
                 _ = self?.desktopSwipeBlocker.start(promptForPermission: false)
             }
         }
-        present(animated: true)
+        if showWindow { present(animated: true) }
     }
 
     func invalidate() {
