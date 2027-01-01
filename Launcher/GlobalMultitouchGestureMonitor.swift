@@ -106,6 +106,17 @@ nonisolated private func rawMultitouchContactFrameCallback(
 /// removes or changes the private framework on a future macOS release.
 @MainActor
 final class GlobalMultitouchGestureMonitor {
+    static let openingDistanceKey = "gestureOpeningTravelPercent"
+    static let closingDistanceKey = "gestureClosingTravelPercent"
+    static let defaultOpeningDistance = 20.0
+    static let defaultClosingDistance = 20.0
+    static let distanceRange = 4.0...40.0
+
+    private static func distance(for key: String, defaultValue: Double) -> CGFloat {
+        let saved = UserDefaults.standard.object(forKey: key) as? Double
+        return CGFloat(saved.flatMap { distanceRange.contains($0) ? $0 : nil } ?? defaultValue) / 100
+    }
+
     enum Direction: Equatable {
         case opening
         case closing
@@ -129,7 +140,7 @@ final class GlobalMultitouchGestureMonitor {
             baselineCentroid: CGPoint,
             startedAt: TimeInterval
         )
-        case interactive(ids: Set<Int32>, baselineScale: CGFloat, direction: Direction)
+        case interactive(ids: Set<Int32>, baselineScale: CGFloat, direction: Direction, distance: CGFloat)
         case unclaimedPinch(ids: Set<Int32>, baselineScale: CGFloat, direction: Direction, peakTravel: CGFloat)
         case waitingForRelease
     }
@@ -279,7 +290,8 @@ final class GlobalMultitouchGestureMonitor {
                 }
                 guard timestamp - startedAt >= 0.035 else { return }
 
-                let ratio = scale(of: samples) / max(0.0001, baselineScale)
+                let currentScale = scale(of: samples)
+                let ratio = currentScale / max(0.0001, baselineScale)
                 let currentCentroid = centroid(of: samples)
                 let centroidTravel = hypot(
                     currentCentroid.x - baselineCentroid.x,
@@ -297,7 +309,6 @@ final class GlobalMultitouchGestureMonitor {
                 }
 
                 let direction: Direction
-                // Start opening after finger spacing shrinks by 2%.
                 if ratio <= 0.98 {
                     direction = .opening
                 } else if ratio >= 1.015 {
@@ -309,10 +320,13 @@ final class GlobalMultitouchGestureMonitor {
                 if interactiveDevice == nil, onBegin?(direction, timestamp) == true {
                     claimDesktopSwipePinch(device: device)
                     interactiveDevice = device
+                    let distance = direction == .opening
+                        ? Self.distance(for: Self.openingDistanceKey, defaultValue: Self.defaultOpeningDistance)
+                        : Self.distance(for: Self.closingDistanceKey, defaultValue: Self.defaultClosingDistance)
                     recognitionState = .interactive(
-                        ids: ids, baselineScale: baselineScale, direction: direction
+                        ids: ids, baselineScale: baselineScale, direction: direction, distance: distance
                     )
-                    onUpdate?(progress(for: ratio, direction: direction), timestamp)
+                    onUpdate?(progress(for: currentScale - baselineScale, direction: direction, distance: distance), timestamp)
                 } else {
                     recognitionState = .unclaimedPinch(
                         ids: ids, baselineScale: baselineScale, direction: direction, peakTravel: scaleTravel
@@ -333,7 +347,7 @@ final class GlobalMultitouchGestureMonitor {
                     peakTravel: max(peakTravel, travel)
                 )
 
-            case let .interactive(ids, baselineScale, direction):
+            case let .interactive(ids, baselineScale, direction, distance):
                 guard samples.count == ids.count, Set(samples.map(\.id)) == ids
                 else {
                     interactiveDevice = nil
@@ -342,8 +356,8 @@ final class GlobalMultitouchGestureMonitor {
                     return
                 }
 
-                let ratio = scale(of: samples) / max(0.0001, baselineScale)
-                onUpdate?(progress(for: ratio, direction: direction), timestamp)
+                let currentScale = scale(of: samples)
+                onUpdate?(progress(for: currentScale - baselineScale, direction: direction, distance: distance), timestamp)
 
             case .waitingForRelease:
                 if samples.isEmpty {
@@ -352,14 +366,12 @@ final class GlobalMultitouchGestureMonitor {
         }
     }
 
-    private func progress(for ratio: CGFloat, direction: Direction) -> CGFloat {
+    private func progress(for travel: CGFloat, direction: Direction, distance: CGFloat) -> CGFloat {
         switch direction {
             case .opening:
-                // A roughly 32% reduction in median finger spacing completes open.
-                return min(1, max(0, (1 - ratio) / 0.32))
+                return min(1, max(0, -travel / distance))
             case .closing:
-                // Match opening: a roughly 32% expansion completes close.
-                return 1 - min(1, max(0, (ratio - 1) / 0.32))
+                return 1 - min(1, max(0, travel / distance))
         }
     }
 

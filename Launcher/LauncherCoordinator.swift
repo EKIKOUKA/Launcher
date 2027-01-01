@@ -8,7 +8,6 @@ import SwiftUI
 final class LauncherCoordinator: NSObject {
     private lazy var viewController = PagerWindowController()
     private lazy var window = LauncherWindow(contentViewController: viewController)
-    private lazy var tuningPanel = PagerTuningPanel(pager: viewController.pager)
     private let multitouchMonitor = GlobalMultitouchGestureMonitor()
     private let desktopSwipeBlocker = ThreeFingerDesktopSwipeBlocker()
     private var applicationDidBecomeActiveObserver: NSObjectProtocol?
@@ -36,7 +35,6 @@ final class LauncherCoordinator: NSObject {
         // content view controller may otherwise stay lazy until after the
         // window is ordered front, leaving the opening display link unattached.
         viewController.loadViewIfNeeded()
-        viewController.pager.onToggleTuning = { [weak self] in self?.showStyleTuningPanel() }
 
         viewController.onRequestDismiss = { [weak self] in
             self?.dismiss(animated: true)
@@ -88,7 +86,6 @@ final class LauncherCoordinator: NSObject {
         applicationDidBecomeActiveObserver = nil
         desktopSwipeBlocker.stop()
         viewController.invalidate()
-        tuningPanel.hide()
     }
 
     private func installF4HotKey() {
@@ -382,17 +379,6 @@ final class LauncherCoordinator: NSObject {
         }
     }
 
-    private func showStyleTuningPanel() {
-        // Keep controls out of the composition being judged. With multiple
-        // displays, place the developer panel on a display other than the
-        // Launcher surface; a single-display Mac falls back gracefully.
-        let launcherScreen = window.screen
-        let tuningScreen = NSScreen.screens.first { $0 !== launcherScreen }
-            ?? launcherScreen
-            ?? NSScreen.main
-        tuningPanel.toggle(on: tuningScreen)
-    }
-
     private func finishDismissal() {
         visibilityCheck?.cancel()
         presentationScreen = nil
@@ -402,7 +388,7 @@ final class LauncherCoordinator: NSObject {
             hasShownAccessibilityPermissionAlert = false
         }
         desktopSwipeBlocker.setWindowVisible(false)
-        tuningPanel.hide()
+        viewController.closeSettings()
         window.orderOut(nil)
         if NSApp.isActive { NSApp.deactivate() }
     }
@@ -531,6 +517,27 @@ final class LauncherCoordinator: NSObject {
 }
 
 final class LauncherWindow: NSWindow {
+    private var consumedSearchClick = false
+
+    override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+            case .leftMouseDown:
+                consumedSearchClick = (contentViewController as? PagerWindowController)?
+                    .endSearchEditingOnBackgroundClick(at: event.locationInWindow) == true
+                if consumedSearchClick { return }
+            case .leftMouseDragged:
+                if consumedSearchClick { return }
+            case .leftMouseUp:
+                if consumedSearchClick {
+                    consumedSearchClick = false
+                    return
+                }
+            default:
+                break
+        }
+        super.sendEvent(event)
+    }
+
     init(contentViewController: NSViewController) {
         super.init(
             contentRect: .zero,

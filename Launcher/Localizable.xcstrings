@@ -1,166 +1,302 @@
 {
-  "sourceLanguage": "ja",
-  "strings": {
-    "アクセシビリティの許可が必要です": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Accessibility permission required"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "アクセシビリティの許可が必要です"
+  "sourceLanguage" : "ja",
+  "strings" : {
+    "Finder のアイコンを更新できませんでした。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not update the Finder icon."
           }
         }
       }
     },
-    "Launcher の表示中にデスクトップの切り替えジェスチャを抑止するには、アクセシビリティの許可が必要です。「設定を開く」をクリックし、システム設定の一覧で Launcher をオンにしてください。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Launcher needs Accessibility permission to prevent desktop switching gestures while it is visible. Click Open Settings and turn on Launcher in System Settings."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Launcher の表示中にデスクトップの切り替えジェスチャを抑止するには、アクセシビリティの許可が必要です。「設定を開く」をクリックし、システム設定の一覧で Launcher をオンにしてください。"
+    "github.com/EKIKOUKA/Launcher" : {
+      "shouldTranslate" : false
+    },
+    "Launcher" : {
+      "shouldTranslate" : false
+    },
+    "Launcher が完全に消えるまでの移動量（%）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Travel to hide Launcher fully (%)"
           }
         }
       }
     },
-    "設定を開く": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open Settings"
+    "Launcher の表示中にデスクトップの切り替えジェスチャを抑止するには、アクセシビリティの許可が必要です。「設定を開く」をクリックし、システム設定の一覧で Launcher をオンにしてください。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Launcher needs Accessibility permission to prevent desktop switching gestures while it is visible. Click Open Settings and turn on Launcher in System Settings."
           }
         },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "設定を開く"
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Launcher の表示中にデスクトップの切り替えジェスチャを抑止するには、アクセシビリティの許可が必要です。「設定を開く」をクリックし、システム設定の一覧で Launcher をオンにしてください。"
           }
         }
       }
     },
-    "あとで": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Later"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "あとで"
+    "Launcher を完全に表示するまでの移動量（%）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Travel to show Launcher fully (%)"
           }
         }
       }
     },
-    "ばねの周期（秒）": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Spring period (s)"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ばねの周期（秒）"
+    "Launcher を終了" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quit Launcher"
           }
         }
       }
     },
-    "フリックでページを切り替える速度（pt/s）": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Page flick speed (pt/s)"
+    "アクセシビリティの許可が必要です" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Accessibility permission required"
           }
         },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "フリックでページを切り替える速度（pt/s）"
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アクセシビリティの許可が必要です"
           }
         }
       }
     },
-    "速度の計測区間（秒）": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Velocity sampling window (s)"
+    "あとで" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Later"
           }
         },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "速度の計測区間（秒）"
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "あとで"
           }
         }
       }
     },
-    "端の抵抗": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Edge resistance"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "端の抵抗"
+    "アプリアイコン" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App Icon"
           }
         }
       }
     },
-    "操作感の調整": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Gesture tuning"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "操作感の調整"
+    "アプリについて" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "About"
           }
         }
       }
     },
-    "初期値に戻す": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Reset to defaults"
+    "アプリを検索" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Search apps"
+          }
+        }
+      }
+    },
+    "バージョン" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Version"
+          }
+        }
+      }
+    },
+    "ばねの周期（秒）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spring period (s)"
           }
         },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "初期値に戻す"
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ばねの周期（秒）"
+          }
+        }
+      }
+    },
+    "フリックでページを切り替える速度（pt/s）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Page flick speed (pt/s)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フリックでページを切り替える速度（pt/s）"
+          }
+        }
+      }
+    },
+    "一般" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "General"
+          }
+        }
+      }
+    },
+    "作者" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Author"
+          }
+        }
+      }
+    },
+    "値が大きいほど、Launcher を完全に表示するには4本指をより深くつまみ、完全に消すにはより大きく広げます。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Higher values require a larger four-finger pinch to fully show Launcher or a larger spread to fully hide it."
+          }
+        }
+      }
+    },
+    "初期値に戻す" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reset to defaults"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "初期値に戻す"
+          }
+        }
+      }
+    },
+    "操作感の調整" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gesture tuning"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "操作感の調整"
+          }
+        }
+      }
+    },
+    "端の抵抗" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Edge resistance"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "端の抵抗"
+          }
+        }
+      }
+    },
+    "結果なし" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No Results"
+          }
+        }
+      }
+    },
+    "設定" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Settings"
+          }
+        }
+      }
+    },
+    "設定を開く" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open Settings"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "設定を開く"
+          }
+        }
+      }
+    },
+    "速度の計測区間（秒）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Velocity sampling window (s)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "速度の計測区間（秒）"
           }
         }
       }
     }
   },
-  "version": "1.0"
+  "version" : "1.0"
 }

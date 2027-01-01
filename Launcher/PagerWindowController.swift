@@ -1,13 +1,18 @@
 import AppKit
 import QuartzCore
+import SwiftUI
 
 @MainActor
 final class PagerWindowController: NSViewController {
     let pager = PagerView(frame: .zero)
+    private weak var searchBarView: NSView?
+    private let searchState = LauncherSearchState()
+    private lazy var emptySearchLabel = SearchStatusLabel(labelWithString: String(localized: "結果なし"))
     private let presentation = LauncherPresentation()
     var onRequestDismiss: (() -> Void)?
     var onApplicationLaunched: (() -> Void)?
     var onDismissed: (() -> Void)?
+    private var settingsWindow: NSWindow?
     var onPresented: (() -> Void)?
     var isPresentedOrPresenting: Bool { presentation.isPresentedOrPresenting }
 
@@ -31,11 +36,40 @@ final class PagerWindowController: NSViewController {
         pager.frame = blur.bounds
         pager.autoresizingMask = [.width, .height]
         blur.addSubview(pager)
+        emptySearchLabel.font = .systemFont(ofSize: 34, weight: .light)
+        emptySearchLabel.textColor = NSColor.white.withAlphaComponent(0.60)
+        emptySearchLabel.isHidden = true
+        emptySearchLabel.translatesAutoresizingMaskIntoConstraints = false
+        blur.addSubview(emptySearchLabel)
+        NSLayoutConstraint.activate([
+            emptySearchLabel.centerXAnchor.constraint(equalTo: blur.centerXAnchor),
+            emptySearchLabel.centerYAnchor.constraint(equalTo: blur.centerYAnchor)
+        ])
+        let searchBar = SearchHostingView(rootView: LauncherSearchBar(state: searchState))
+        searchBar.translatesAutoresizingMaskIntoConstraints = false
+        blur.addSubview(searchBar)
+        searchBarView = searchBar
+        let preferredWidth = searchBar.widthAnchor.constraint(equalToConstant: 320)
+        preferredWidth.priority = .defaultHigh
+        NSLayoutConstraint.activate([
+            preferredWidth,
+            searchBar.widthAnchor.constraint(lessThanOrEqualTo: blur.widthAnchor, constant: -32),
+            searchBar.centerXAnchor.constraint(equalTo: blur.centerXAnchor),
+            searchBar.topAnchor.constraint(equalTo: blur.topAnchor, constant: 50),
+            searchBar.heightAnchor.constraint(equalToConstant: 48)
+        ])
         view = blur
     }
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        searchState.onQueryChanged = { [weak self] query in self?.pager.setSearchQuery(query) }
+        searchState.onSubmit = { [weak self] in self?.pager.openFirstSearchResult() }
+        searchState.onCancel = { [weak self] in self?.onRequestDismiss?() }
+        searchState.onSettings = { [weak self] in self?.showSettings() }
+        pager.onEmptySearchChanged = { [weak self] isEmpty in
+            self?.emptySearchLabel.isHidden = !isEmpty
+        }
         pager.onDismiss = { [weak self] in self?.onRequestDismiss?() }
         pager.onOpen = { [weak self] url in self?.openApplication(at: url) }
         presentation.onRender = { [weak self] progress in
@@ -51,11 +85,39 @@ final class PagerWindowController: NSViewController {
                 self.onPresented?()
             } else {
                 self.pager.finishImmediately()
+                self.searchState.clear()
                 self.onDismissed?()
             }
             self.pager.setPresentationInMotion(false)
         }
         presentation.attach(to: view)
+    }
+
+    func endSearchEditingOnBackgroundClick(at point: CGPoint) -> Bool {
+        guard let window = view.window, let searchBarView,
+              !searchBarView.bounds.contains(searchBarView.convert(point, from: nil)),
+              pager.isEmptyBackground(at: point) else { return false }
+
+        let editor = window.firstResponder as? NSTextView
+        guard searchState.isFocused || editor?.isFieldEditor == true else { return false }
+        searchState.isFocused = false
+        window.makeFirstResponder(pager)
+        return true
+    }
+
+    func showSettings() {
+        if let settingsWindow {
+            if settingsWindow.parent == nil { view.window?.addChildWindow(settingsWindow, ordered: .above) }
+            settingsWindow.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+        let window = LauncherSettingsWindow(pager: pager)
+        window.center()
+        settingsWindow = window
+        view.window?.addChildWindow(window, ordered: .above)
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     private func openApplication(at url: URL) {
@@ -80,7 +142,16 @@ final class PagerWindowController: NSViewController {
         pager.setPresentationInMotion(true)
         presentation.dismiss(animated: animated)
     }
+    func closeSettings() {
+        if let settingsWindow {
+            settingsWindow.parent?.removeChildWindow(settingsWindow)
+            settingsWindow.close()
+        }
+    }
+
     func invalidate() {
+        closeSettings()
+        settingsWindow = nil
         pager.finishImmediately()
         presentation.invalidate()
     }
@@ -94,6 +165,18 @@ final class PagerWindowController: NSViewController {
         presentation.updateExternalGesture(progress: progress, at: timestamp)
     }
     func endExternalGesture(cancelled: Bool) { presentation.endExternalGesture(cancelled: cancelled) }
+}
+
+
+private final class SearchStatusLabel: NSTextField {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+private final class SearchHostingView: NSHostingView<LauncherSearchBar> {
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard bounds.contains(convert(point, from: superview)) else { return nil }
+        return super.hitTest(point) ?? self
+    }
 }
 
 

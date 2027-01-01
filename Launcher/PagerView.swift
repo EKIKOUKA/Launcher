@@ -9,13 +9,14 @@ final class PagerView: NSView {
     var velocityWindow = 0.10
     var rubberK = 0.30
     var onDismiss: (() -> Void)?
-    var onToggleTuning: (() -> Void)?
+    var onEmptySearchChanged: ((Bool) -> Void)?
     var onOpen: ((URL) -> Void)?
 
     private struct AppEntry: Equatable, Sendable {
         let url: URL
         let name: String
         let iconURL: URL
+        let searchNames: [String]
     }
 
     private struct Item {
@@ -48,8 +49,11 @@ final class PagerView: NSView {
     private var layoutSize: CGSize?
     private var layoutScale: CGFloat?
     private var entries: [AppEntry] = []
+    private var allEntries: [AppEntry] = []
+    private var query = ""
     private var pendingEntries: [AppEntry]?
     private var scanTask: Task<Void, Never>?
+    private var iconCache: [URL: CGImage] = [:]
     private var requestedIcons: Set<URL> = []
     private var presentationInMotion = false
     private var settling = false
@@ -106,24 +110,38 @@ final class PagerView: NSView {
         }
 
         let names = urls.compactMap { entry -> AppEntry? in
-            let target: URL
-            let values = try? entry.resourceValues(forKeys: [.isAliasFileKey, .isSymbolicLinkKey])
-            // A system symlink (such as Safari) should use the target app's icon.
-            let isFinderAlias = values?.isAliasFile == true && values?.isSymbolicLink != true
-            if isFinderAlias {
-                guard let resolved = try? URL(
-                    resolvingAliasFileAt: entry, options: [.withoutUI, .withoutMounting]
-                ) else { return nil }
-                target = resolved.resolvingSymlinksInPath()
-            } else {
-                target = entry.resolvingSymlinksInPath()
+            let values = try? entry.resourceValues(forKeys: [.isAliasFileKey, .isSymbolicLinkKey, .isDirectoryKey])
+            let isAlias = values?.isAliasFile == true && values?.isSymbolicLink != true
+            // 替身やリンクの参照先には、ユーザーが開くまでアクセスしない。
+            if isAlias || values?.isSymbolicLink == true {
+                guard isAlias || entry.pathExtension.lowercased() == "app" else { return nil }
+                let name = entry.deletingPathExtension().lastPathComponent
+                return AppEntry(url: entry, name: name, iconURL: entry, searchNames: [name])
             }
+            guard entry.pathExtension.lowercased() == "app", values?.isDirectory == true else { return nil }
+            let target = entry
+            let name = manager.displayName(atPath: entry.path)
+            let bundle = Bundle(url: target)
+            var searchNames = [name, target.deletingPathExtension().lastPathComponent]
+            let nameKeys = ["CFBundleDisplayName", "CFBundleName"]
+            for key in nameKeys {
+                if let value = bundle?.object(forInfoDictionaryKey: key) as? String { searchNames.append(value) }
+                if let value = bundle?.infoDictionary?[key] as? String { searchNames.append(value) }
+            }
+            searchNames += bundle?.infoDictionary?["CFBundleAlternateNames"] as? [String] ?? []
 
-            guard target.pathExtension.lowercased() == "app",
-                  (try? target.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
-            else { return nil }
-
-            return AppEntry(url: target, name: manager.displayName(atPath: entry.path), iconURL: isFinderAlias ? entry : target)
+            for language in ["en", "ja"] {
+                if let url = bundle?.url(forResource: "InfoPlist", withExtension: "strings",
+                                         subdirectory: nil, localization: language),
+                   let names = NSDictionary(contentsOf: url) as? [String: String] {
+                    searchNames += nameKeys.compactMap { names[$0] }
+                }
+            }
+            // 一部のシステムアプリは別言語の名前をバンドルに公開していない。
+            if bundle?.bundleIdentifier == "com.apple.Passwords" {
+                searchNames += ["パスワード", "Passwords"]
+            }
+            return AppEntry(url: target, name: name, iconURL: target, searchNames: searchNames)
         }
 
         return names.sorted {
@@ -145,7 +163,38 @@ final class PagerView: NSView {
 
     private func receiveApps(_ scanned: [AppEntry]) {
         guard !Task.isCancelled else { return }
-        pendingEntries = scanned == entries ? nil : scanned
+        allEntries = scanned
+        let installed = Set(scanned.map(\.iconURL))
+        iconCache = iconCache.filter { installed.contains($0.key) }
+        updateResults()
+    }
+
+    func setSearchQuery(_ query: String) {
+        self.query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        finishImmediately()
+        target = 0
+        place(at: 0)
+        updateDots()
+        updateResults()
+    }
+
+    func openFirstSearchResult() {
+        guard !query.isEmpty, pendingEntries == nil, let first = entries.first else { return }
+        onOpen?(first.url)
+    }
+
+    private static func normalizeSearchName(_ text: String) -> String {
+        let folded = text.folding(options: [.widthInsensitive], locale: Locale(identifier: "ja"))
+        return folded.applyingTransform(.hiraganaToKatakana, reverse: false) ?? folded
+    }
+
+    private func updateResults() {
+        let normalizedQuery = Self.normalizeSearchName(query)
+        let results = query.isEmpty ? allEntries : allEntries.filter { entry in
+            entry.searchNames.contains { Self.normalizeSearchName($0).localizedStandardContains(normalizedQuery) }
+        }
+        onEmptySearchChanged?(!query.isEmpty && results.isEmpty)
+        pendingEntries = results == entries ? nil : results
         applyPendingApps()
     }
 
@@ -158,9 +207,7 @@ final class PagerView: NSView {
         guard !presentationInMotion, !settling, input == nil,
               mouseStart == nil, trackpadIntent == nil, let pendingEntries else { return }
         self.pendingEntries = nil
-        var reusable: [URL: CGImage] = [:]
         for item in items {
-            if let image = item.icon.contents { reusable[item.iconURL] = (image as! CGImage) }
             item.icon.removeFromSuperlayer()
             item.title.removeFromSuperlayer()
         }
@@ -178,7 +225,7 @@ final class PagerView: NSView {
             let placeholder = CALayer()
             placeholder.backgroundColor = NSColor.white.withAlphaComponent(0.12).cgColor
             placeholder.cornerCurve = .continuous
-            if let image = reusable[iconURL] {
+            if let image = iconCache[iconURL] {
                 icon.contents = image
             } else {
                 icon.addSublayer(placeholder)
@@ -194,7 +241,6 @@ final class PagerView: NSView {
             return Item(url: url, icon: icon, placeholder: placeholder, title: title, iconURL: iconURL)
         }
 
-        requestedIcons.formIntersection(Set(items.map(\.iconURL)))
         for dot in dots { dot.removeFromSuperlayer() }
         dots.removeAll()
         target = min(target, pageCount - 1)
@@ -248,7 +294,7 @@ final class PagerView: NSView {
                 let page = index / (columns * rows)
                 let slot = index % (columns * rows)
                 let x = CGFloat(page) * width + margin + CGFloat(slot % columns) * cellWidth
-                let y = height * 0.90 - CGFloat(slot / columns + 1) * cellHeight
+                let y = height * 0.878 - CGFloat(slot / columns + 1) * cellHeight
                 item.icon.frame = CGRect(
                     x: x + (cellWidth - size) / 2,
                     y: y + cellHeight - size - 8,
@@ -284,7 +330,7 @@ final class PagerView: NSView {
 
             for (index, dot) in dots.enumerated() {
                 let center = CGFloat(index) - CGFloat(pageCount - 1) / 2
-                dot.frame = CGRect(x: width / 2 + center * 20 - 4, y: height * 0.07, width: 8, height: 8)
+                dot.frame = CGRect(x: width / 2 + center * 20 - 4, y: height * 0.06, width: 8, height: 8)
             }
             updateDots()
             place(at: CGFloat(target) * width)
@@ -292,20 +338,24 @@ final class PagerView: NSView {
     }
 
     private func loadIconsIfNeeded() {
-        let urls = items.compactMap { item in
-            item.icon.contents == nil && requestedIcons.insert(item.iconURL).inserted ? item.iconURL : nil
-        }
-        guard !urls.isEmpty else { return }
+        let entries = allEntries.filter { iconCache[$0.iconURL] == nil && requestedIcons.insert($0.iconURL).inserted }
+        guard !entries.isEmpty else { return }
         Task.detached(priority: .utility) { [weak self] in
-            for url in urls {
-                let image = Self.bitmap(for: url, pixels: 256)
-                await self?.applyIcon(image, for: url)
+            for entry in entries {
+                let image = Self.bitmap(for: entry.iconURL, pixels: 256)
+                await self?.applyIcon(image, for: entry.iconURL)
             }
         }
     }
 
     private func applyIcon(_ image: CGImage?, for url: URL) {
+        guard allEntries.contains(where: { $0.iconURL == url }) else {
+            requestedIcons.remove(url)
+            return
+        }
         guard let image else { return }
+        requestedIcons.remove(url)
+        iconCache[url] = image
         withoutActions {
             for item in items where item.iconURL == url {
                 item.icon.contents = image
@@ -319,7 +369,7 @@ final class PagerView: NSView {
         let scale = 1 + (1 - progress) * 0.15
         presentationLayer.transform = CATransform3DMakeScale(scale, scale, 1)
         let remaining = 1 - min(1, max(0, progress))
-        pageDotsLayer.setAffineTransform(CGAffineTransform(translationX: 0, y: -bounds.height * 0.035 * remaining))
+        pageDotsLayer.setAffineTransform(CGAffineTransform(translationX: 0, y: -bounds.height * 0.03 * remaining))
     }
 
     nonisolated private static func bitmap(for url: URL, pixels: Int) -> CGImage? {
@@ -655,6 +705,12 @@ final class PagerView: NSView {
         }
     }
 
+    func isEmptyBackground(at windowPoint: CGPoint) -> Bool {
+        guard bounds.contains(convert(windowPoint, from: nil)), itemIndex(at: windowPoint) == nil else { return false }
+        let dotPoint = pageDotsLayer.convert(convert(windowPoint, from: nil), from: layer)
+        return !dots.contains { $0.frame.insetBy(dx: -5, dy: -6).contains(dotPoint) }
+    }
+
     override func mouseDown(with event: NSEvent) {
         mouseStart = nil
         guard !settling, input == nil else { return }
@@ -708,7 +764,6 @@ final class PagerView: NSView {
 
     override func keyDown(with event: NSEvent) {
         switch event.keyCode {
-            case 48: onToggleTuning?()
             case 53: onDismiss?()
             case 123: requestTurn(-1)
             case 124: requestTurn(1)

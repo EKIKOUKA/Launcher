@@ -4,7 +4,7 @@
     "layers": [{
       "image-name": "Artwork.png",
       "name": "Artwork",
-      "position": {"scale": 1.14, "translation-in-points": [0, 0]}
+      "position": {"scale": 1.24, "translation-in-points": [0, 0]}
     }]
   }],
   "supported-platforms": {"squares": ["macOS"]}
