@@ -20,6 +20,7 @@ final class LauncherCoordinator: NSObject {
     private var lastWake: TimeInterval?
     private var lastSpaceChange: TimeInterval?
     private var frontmostAtPresentation = "unknown"
+    private var savedPresentationOptions: NSApplication.PresentationOptions?
     private var presentationScreen: NSScreen?
     private var visibilityCheck: Task<Void, Never>?
     private var retriedPresentation = false
@@ -164,6 +165,11 @@ final class LauncherCoordinator: NSObject {
         retriedPresentation = false
         systemDesktopShownByGesture = false
         presentationScreen = screen
+        if savedPresentationOptions == nil {
+            let options = NSApp.presentationOptions
+            savedPresentationOptions = options
+            NSApp.presentationOptions = options.subtracting(.autoHideDock).union(.hideDock)
+        }
         orderWindow(on: screen)
         viewController.present(animated: animated)
         if animated { focusLauncherWindow() }
@@ -174,11 +180,7 @@ final class LauncherCoordinator: NSObject {
 
     private func orderWindow(on screen: NSScreen) {
         if NSApp.isHidden { NSApp.unhide(nil) }
-        let frame = screen.frame
-        let bottom = screen.visibleFrame.minY
-        let launcherFrame = NSRect(
-            x: frame.minX, y: bottom, width: frame.width, height: frame.maxY - bottom
-        )
+        let launcherFrame = screen.frame
         if window.frame != launcherFrame {
             window.setFrame(launcherFrame, display: false)
         }
@@ -420,6 +422,10 @@ final class LauncherCoordinator: NSObject {
         desktopSwipeBlocker.setWindowVisible(false)
         viewController.closeSettings()
         window.orderOut(nil)
+        if let options = savedPresentationOptions {
+            savedPresentationOptions = nil
+            NSApp.presentationOptions = options
+        }
         if NSApp.isActive { NSApp.deactivate() }
     }
 
