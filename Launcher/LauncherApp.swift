@@ -20,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         LauncherPreferences.applyIcon()
         LauncherPreferences.restoreFinderIcon()
         LauncherPreferences.configureLoginItem()
+        LauncherDockPin.configureOnFirstLaunch()
         updateInputOwnership()
         let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.updateInputOwnership() }
